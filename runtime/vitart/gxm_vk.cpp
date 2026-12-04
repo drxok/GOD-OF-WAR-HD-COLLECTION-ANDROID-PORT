@@ -222,8 +222,28 @@ struct Image {
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
 };
 
+void destroy(Image &im);
+// Faltou memória de vídeo numa alocação (make_image): o próximo frame_begin solta as texturas paradas há poucos
+// quadros, em vez de 128 (ver frame_begin).
+bool g_oom = false;
+bool make_image_raw(Image &im, uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage, uint32_t mips);
+// Uma falha no meio (sem memória para a imagem, comum no vídeo de celulares com pouca RAM e as texturas HD ligadas)
+// deixava a imagem criada sem memória ligada: im.img continuava valendo e o vídeo (Texture::slot) reenviava por cima
+// dela a cada quadro, sem criar de novo -> amostragem de uma imagem sem memória, a cena inteira verde até o fim.
+// Agora a imagem pela metade é desfeita (im.img volta a nulo, a próxima tentativa cria de novo).
 bool make_image(Image &im, uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage, uint32_t mips = 1) {
+    if (make_image_raw(im, w, h, fmt, usage, mips)) return true;
+    const std::string err = g_err;
+    destroy(im);
+    g_err = err;
+    g_oom = true;
+    static int avisos = 0;
+    if (avisos++ < 8) vt::logf("vitart: imagem %ux%u não criada (%s): texturas paradas saem da memória", w, h, err.c_str());
+    return false;
+}
+bool make_image_raw(Image &im, uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage, uint32_t mips) {
     Timer tm(g_stats.alloc_ns);
+    im = {};
     im.w = w, im.h = h, im.fmt = fmt, im.mips = mips;
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ci.imageType = VK_IMAGE_TYPE_2D;
@@ -452,10 +472,20 @@ bool frame_begin() {
     if (!slot_wait(next)) return false;
     select_slot(next);
     // A GPU terminou tudo: texturas sem uso há muitos quadros saem (o vídeo gera uma por quadro).
-    if (++g_frame_no % 64 == 0)
+    // Depois de faltar memória (g_oom, make_image), saem já as paradas há mais de 3 quadros: a outra vaga em voo só
+    // usa as do quadro anterior. Sem isso o começo de uma cena em vídeo, com as texturas da fase ainda na memória (e as
+    // HD), ficava sem lugar para as imagens do vídeo.
+    const bool aperto = g_oom;
+    g_oom = false;
+    const uint64_t limite = aperto ? 3 : 128;
+    if (aperto) {
+        static int avisos = 0;
+        if (avisos++ < 8) vt::logf("vitart: memória de vídeo cheia: soltando texturas sem uso há mais de 3 quadros (%zu texturas)", g_textures.size());
+    }
+    if (++g_frame_no % 64 == 0 || aperto)
         for (auto it = g_textures.begin(); it != g_textures.end();) {
             auto u = g_tex_used.find(it->first);
-            if (u == g_tex_used.end() || g_frame_no - u->second > 128) {
+            if (u == g_tex_used.end() || g_frame_no - u->second > limite) {
                 g_tex_sets_stale = true;
                 destroy(it->second);
                 g_tex_used.erase(it->first);
@@ -464,9 +494,9 @@ bool frame_begin() {
                 ++it;
             }
         }
-    if (g_frame_no % 64 == 0)
+    if (g_frame_no % 64 == 0 || aperto)
         for (auto it = g_dyn.begin(); it != g_dyn.end();) {
-            if (g_frame_no - it->second.usada > 128) {
+            if (g_frame_no - it->second.usada > limite) {
                 g_tex_sets_stale = true;
                 destroy(it->second.im);
                 it = g_dyn.erase(it);

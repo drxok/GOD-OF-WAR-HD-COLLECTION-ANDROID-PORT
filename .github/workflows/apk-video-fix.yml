@@ -1,0 +1,100 @@
+# Monta o APK com a correção dos vídeos verdes: compila o libvitart.so deste fork, troca o do APK oficial (que traz
+# os módulos do jogo, que não estão no repositório) e assina de novo. O APK sai numa release deste fork.
+name: APK com correção do vídeo verde
+
+on:
+  push:
+    branches: [main]
+    paths: ["runtime/**", "games/**", "scripts/build-android-runtime.sh", ".github/workflows/apk-video-fix.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  ORIGINAL: luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT
+  VERSAO: "0.1.4" # versão oficial com que o código deste fork casa (os módulos do jogo são dela)
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar libvitart.so
+        run: |
+          export ANDROID_NDK="$ANDROID_NDK_LATEST_HOME"
+          echo "NDK: $ANDROID_NDK"
+          PYTHON=python3 JOBS=$(nproc) bash scripts/build-android-runtime.sh
+
+      - name: Baixar o APK oficial ${{ env.VERSAO }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh api "repos/$ORIGINAL/releases?per_page=50" --jq '.[].tag_name' | grep -E "(^|[^0-9])${VERSAO//./\\.}([^0-9]|$)" | head -1)
+          [ -n "$TAG" ] || { echo "release $VERSAO não encontrada"; exit 1; }
+          echo "release oficial: $TAG"
+          gh release download "$TAG" -R "$ORIGINAL" -p '*.apk' -D oficial
+          ls -la oficial
+          echo "TAG_OFICIAL=$TAG" >> "$GITHUB_ENV"
+
+      - name: Conferir se o libvitart.so novo casa com o oficial
+        run: |
+          APK=$(ls oficial/*.apk | head -1)
+          unzip -o -q "$APK" lib/arm64-v8a/libvitart.so -d oficial/x
+          NM="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$NM" -D --defined-only oficial/x/lib/arm64-v8a/libvitart.so | awk '{print $NF}' | sort -u > velho.txt
+          "$NM" -D --defined-only build/lib/libvitart.so | awk '{print $NF}' | sort -u > novo.txt
+          echo "símbolos exportados: oficial $(wc -l < velho.txt), novo $(wc -l < novo.txt)"
+          FALTAM=$(comm -23 velho.txt novo.txt)
+          if [ -n "$FALTAM" ]; then echo "faltam no novo:"; echo "$FALTAM"; exit 1; fi
+
+      - name: Chave de assinatura
+        id: chave
+        uses: actions/cache@v4
+        with:
+          path: assinatura
+          key: chave-apk-fork-v1
+
+      - name: Trocar a biblioteca e assinar
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          set -e
+          mkdir -p assinatura
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > assinatura/fork.jks; echo "$KS_PASS" > assinatura/senha
+          elif [ ! -f assinatura/fork.jks ]; then
+            PW=$(openssl rand -hex 16); echo "$PW" > assinatura/senha
+            keytool -genkeypair -keystore assinatura/fork.jks -storepass "$PW" -keypass "$PW" -alias fork \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=fork" >/dev/null
+          fi
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=$(ls oficial/*.apk | head -1)
+          cp "$APK" base.apk
+          zip -q -d base.apk 'META-INF/*' || true
+          mkdir -p troca/lib/arm64-v8a && cp build/lib/libvitart.so troca/lib/arm64-v8a/
+          (cd troca && zip -q ../base.apk lib/arm64-v8a/libvitart.so)
+          "$BT/zipalign" -p -f 4 base.apk alinhado.apk
+          SAIDA="GoW-Collection-${VERSAO}-video-fix.apk"
+          "$BT/apksigner" sign --ks assinatura/fork.jks --ks-pass "pass:$(cat assinatura/senha)" --ks-key-alias fork \
+            --out "$SAIDA" alinhado.apk
+          "$BT/apksigner" verify "$SAIDA"
+          echo "SAIDA=$SAIDA" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-video-fix
+          path: ${{ env.SAIDA }}
+
+      - name: Publicar na release do fork
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${VERSAO}-video-fix"
+          gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v${VERSAO} com correção dos vídeos verdes" \
+            --notes "APK oficial $TAG_OFICIAL com o libvitart.so deste fork (commit $GITHUB_SHA). Assinado com outra chave: desinstale o oficial antes." \
+            "$SAIDA"
