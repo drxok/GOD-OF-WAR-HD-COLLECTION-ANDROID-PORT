@@ -1886,6 +1886,43 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
             }
         }
     }
+    // Diagnóstico das passagens entre vídeos (fork drxok): média e % de zeros de cada plano (Y, Cr, Cb) dos desenhos de
+    // vídeo, no log quando o endereço ou o conteúdo mudam de faixa (até 400 linhas).
+    if (d.textures.size() == 3) {
+        static int linhas = 0;
+        static std::string ultimo;
+        bool todos = true;
+        char buf[3][96];
+        for (int b = 0; b < 3 && todos; b++) {
+            const gvk::Texture *t = nullptr;
+            for (const gvk::Texture &x : d.textures)
+                if ((int)x.binding == b) t = &x;
+            const gxmtex::Info inf = t && c.textures[b] ? gxmtex::describe(ptr<uint32_t>(c.textures[b])) : gxmtex::Info{};
+            if (!t || inf.type != 6 || inf.base != 0 || !inf.data || !inf.stride) { todos = false; break; }
+            const uint8_t *p = ptr<uint8_t>(inf.data);
+            uint64_t soma = 0, zeros = 0, n = 0;
+            for (uint32_t y = 0; y < inf.height; y += 3)
+                for (uint32_t x = 0; x < inf.width; x += 5, n++) {
+                    const uint8_t v = p[(size_t)y * inf.stride + x];
+                    soma += v, zeros += v == 0;
+                }
+            std::snprintf(buf[b], sizeof buf[b], "%c 0x%08x média %3u zeros %3u%%", "YRB"[b], inf.data, (unsigned)(soma / n),
+                          (unsigned)(zeros * 100 / n));
+        }
+        if (todos && linhas < 400) {
+            // faixa: média/16 e zeros/10 de cada plano
+            std::string chave;
+            for (int b = 0; b < 3; b++) {
+                unsigned a = 0, m = 0, z = 0;
+                std::sscanf(buf[b] + 2, "0x%x média %u zeros %u", &a, &m, &z);
+                chave += std::to_string(a) + ":" + std::to_string(m / 16) + ":" + std::to_string(z / 10) + " ";
+            }
+            if (chave != ultimo) {
+                ultimo = chave, linhas++;
+                logf("passagem: quadro %llu | %s | %s | %s", (unsigned long long)g_frames.load(), buf[0], buf[1], buf[2]);
+            }
+        }
+    }
     // Diagnóstico dos blocos (fork drxok): cada programa de fragmento que usa textura além do binding 0, uma vez, com o
     // que cada binding lê. VITART_PULAR_FP=0x...,0x... pula os desenhos desses programas (para achar o culpado).
     {
