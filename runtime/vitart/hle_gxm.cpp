@@ -1887,6 +1887,17 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
                 logf("videodiag:  uniforms %s (%u B):%s", u ? "fragmento" : "vértice", u ? d.frag_uniforms_size : d.vert_uniforms_size,
                      vals.c_str());
             }
+            // os SPIR-V do desenho (vértice e fragmento) em <dados>/videodiag, para conferir fora do celular
+            const std::string dir = data_path() + "/videodiag";
+            std::filesystem::create_directories(dir);
+            for (int k = 0; k < 2; k++) {
+                char nome[96];
+                std::snprintf(nome, sizeof nome, "/%s_%08x.spv", k ? "fs" : "vs", k ? fp->program : vp->program);
+                if (FILE *f = std::fopen((dir + nome).c_str(), "wb")) {
+                    std::fwrite(k ? (const void *)d.fs : (const void *)d.vs, 1, k ? d.fs_size : d.vs_size, f);
+                    std::fclose(f);
+                }
+            }
         }
     }
     if (c.vuniform) { // a última projeção de perspectiva, pro jogo projetar coisas na tela (last_projection)
