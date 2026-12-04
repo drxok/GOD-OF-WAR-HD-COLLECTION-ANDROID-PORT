@@ -301,7 +301,6 @@ struct TexEntry {
     bool font = false;        // é o atlas da fonte da interface (ver squeeze_text)
     uint8_t calma = 0;        // vezes seguidas que a conferência completa achou o mesmo conteúdo
     uint8_t trocas = 0;       // vezes que o conteúdo mudou no mesmo endereço (o vídeo muda a cada quadro)
-    uint32_t ww = 0;          // largura depois de alargar (textura com passo fora de múltiplos de 16; 0 = a original)
 };
 // Chave (a do pack, com a paleta) do atlas da fonte da interface: "godofwareurope", 256x256, a única fonte dos
 // dois jogos (o mesmo atlas em todos os WADs, conferido com tools/texpack_match.py).
@@ -537,37 +536,6 @@ static void write_png(const std::string &path, const uint8_t *rgba, uint32_t w, 
     std::fclose(f);
 }
 
-// Driver da Qualcomm (Adreno 6xx, sem Turnip): as texturas com largura fora de múltiplos de 16 texels eram lidas
-// como zero na GPU. As únicas assim no jogo são as de passo (tipo 6), a cor do vídeo Bink (360x240): a cena saía só
-// com o brilho, verde. A imagem é alargada na horizontal (x2, x4... até a largura ser múltiplo de 16), com interpolação
-// linear entre os texels; a coordenada 0..1 do jogo continua cobrindo a mesma área. Devolve a largura nova (0 = igual).
-// VITART_SEM_ALARGAR=1 desliga.
-static uint32_t alargar_passo(const gxmtex::Info &info, std::vector<uint8_t> &px) {
-    static const bool off = getenv("VITART_SEM_ALARGAR") != nullptr;
-    const uint32_t w = info.width, h = info.height;
-    if (off || info.type != 6 || w % 16 == 0 || w < 2 || px.size() < (size_t)w * h * 4) return 0;
-    uint32_t k = 2;
-    while ((w * k) % 16 && k < 16) k *= 2;
-    const uint32_t nw = w * k;
-    if (nw > 4096) return 0;
-    std::vector<uint8_t> out((size_t)nw * h * 4);
-    for (uint32_t x = 0; x < nw; x++) {
-        // centro do texel novo na escala da imagem original
-        float fx = (x + 0.5f) / k - 0.5f;
-        if (fx < 0) fx = 0;
-        const uint32_t x0 = std::min<uint32_t>((uint32_t)fx, w - 1), x1 = std::min<uint32_t>(x0 + 1, w - 1);
-        const uint32_t f = (uint32_t)((fx - x0) * 256.f + 0.5f);
-        for (uint32_t y = 0; y < h; y++) {
-            const uint8_t *a = &px[((size_t)y * w + x0) * 4], *b = &px[((size_t)y * w + x1) * 4];
-            uint8_t *o = &out[((size_t)y * nw + x) * 4];
-            for (int c = 0; c < 4; c++) o[c] = (uint8_t)((a[c] * (256 - f) + b[c] * f + 128) >> 8);
-        }
-    }
-    px.swap(out);
-    static int avisos = 0;
-    if (avisos++ < 4) logf("vitart: textura com passo %ux%u alargada para %ux%u (largura fora de múltiplos de 16)", w, h, nw, h);
-    return nw;
-}
 // texdump=1 no ini (Settings.exe): as texturas originais do jogo, em PNG, em <dados>/texdump.
 static void texdump(const gxmtex::Info &info, size_t base_bytes, const std::vector<uint8_t> &px) {
     static const char *env = getenv("VITART_TEXDUMP");
@@ -1786,7 +1754,6 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
                     const bool ok = n && gxmtex::decode(ptr<uint8_t>(0), info, *px);
                     e.rw = e.rh = 0, e.tp_key = 0, e.kbm_used = false, e.icon_mode = mode;
                     if (ok) texdump(info, n, *px);
-                    e.ww = ok ? alargar_passo(info, *px) : 0; // depois do texdump, que grava no tamanho do jogo
                     if (static const bool tl = getenv("VITART_TEXLOG") != nullptr; tl) { // diagnóstico: cada textura decodificada
                         static std::set<uint64_t> seen;
                         const uint32_t wh[2] = {info.width, info.height};
@@ -1843,7 +1810,6 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
             // depois: ~400 MB numa cena, e no celular com pouca memória a alocação falhava e o vídeo ficava verde.
             if (e.trocas >= 2 && !e.rw && !e.kbm_used)
                 t.slot = ((uint64_t)info.data << 32 | (uint64_t)(info.width & 0xFFFF) << 16 | (info.height & 0xFFFF)) | 1;
-            if (e.ww && !e.rw) t.width = e.ww; // alargada (alargar_passo): o mesmo 0..1 de coordenada cobre a imagem toda
             if (e.rw) {
                 // HD do pack: tamanho do PNG e cadeia de mipmaps completa (sem cintilar de longe).
                 t.width = e.rw, t.height = e.rh;
