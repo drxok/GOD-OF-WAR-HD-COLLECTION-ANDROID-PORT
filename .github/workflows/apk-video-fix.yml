@@ -5,7 +5,7 @@ name: APK com correção do vídeo verde
 on:
   push:
     branches: [main]
-    paths: ["runtime/**", "games/**", "scripts/build-android-runtime.sh", ".github/workflows/apk-video-fix.yml"]
+    paths: ["runtime/**", "games/**", "scripts/**", "android/**", ".github/workflows/apk-video-fix.yml"]
   workflow_dispatch:
 
 permissions:
@@ -90,6 +90,14 @@ jobs:
           zip -q -d base.apk 'META-INF/*' || true
           mkdir -p troca/lib/arm64-v8a && cp build/lib/libvitart.so troca/lib/arm64-v8a/
           (cd troca && zip -q ../base.apk lib/arm64-v8a/libvitart.so)
+          # parte Java: tela cheia também na faixa da câmera (GameActivity.telaCheia, scripts/patch-smali-tela-cheia.py)
+          curl -sSL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
+          java -jar apktool.jar d -r -f -o dec "$APK"
+          python3 scripts/patch-smali-tela-cheia.py dec
+          java -jar apktool.jar b dec -o refeito.apk
+          rm -rf dex && mkdir dex && unzip -q -o refeito.apk 'classes*.dex' -d dex
+          ls -la dex
+          (cd dex && zip -q ../base.apk classes*.dex)
           "$BT/zipalign" -p -f 4 base.apk alinhado.apk
           SAIDA="GoW-Collection-${VERSAO}-video-fix.apk"
           "$BT/apksigner" sign --ks assinatura/fork.jks --ks-pass "pass:$(cat assinatura/senha)" --ks-key-alias fork \

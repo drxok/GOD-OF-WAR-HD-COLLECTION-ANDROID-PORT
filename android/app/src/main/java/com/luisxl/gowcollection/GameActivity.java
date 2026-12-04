@@ -185,6 +185,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     private void telaCheia() {
         if (Build.VERSION.SDK_INT >= 30) {
+            // Sem isto, até o Android 14 a janela continua cabendo dentro das bordas do sistema (as barras e o recorte da
+            // câmera), mesmo com o modo SHORT_EDGES: no Moto Edge 2020 (Android 12) a tela ficava 2245x1020 em vez de
+            // 2340x1080, com uma faixa preta do lado da câmera. No Android 15 isso já é o padrão.
+            getWindow().setDecorFitsSystemWindows(false);
             WindowInsetsController c = getWindow().getInsetsController();
             if (c != null) {
                 c.hide(WindowInsets.Type.systemBars());
