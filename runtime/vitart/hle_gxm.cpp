@@ -1717,6 +1717,11 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
         // mip_filter no bit 9, número de níveis em 17..20, lod bias em 21..26.
         t.mip_filter = (uint8_t)((w[0] >> 9) & 1), t.mip_count = (uint8_t)((w[0] >> 17) & 15);
         t.lod_bias = (uint8_t)((w[0] >> 21) & 63);
+        // Linear com passo (tipo 6, o vídeo Bink): nesses bits da palavra 0 fica o passo da linha (gxmtex::describe), não
+        // filtro de minificação, mipmaps nem lod bias. Lidos como se fossem, o vídeo ia com 6 a 11 níveis de mipmap
+        // gerados a cada quadro e bias de -3,9; no driver da Qualcomm (Adreno 6xx sem Turnip) a cena saía verde.
+        // Textura com passo não tem mipmaps no GXM: um nível, e a minificação segue a magnificação.
+        if (info.type == 6) t.min = t.mag, t.mip_filter = 0, t.mip_count = 0, t.lod_bias = 31;
         t.width = info.width, t.height = info.height;
         if (gvk::is_target(info.data)) {
             t.target_addr = info.data;
@@ -1816,7 +1821,7 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
         d.textures.push_back(t);
     }
     // Diagnóstico do vídeo verde (fork drxok): nos primeiros desenhos com textura de vídeo (Texture::slot), o log leva
-    // os descritores das texturas, os vértices e os uniforms, e os SPIR-V do desenho vão para <dados>/videodiag.
+    // os descritores das texturas, os vértices e e os uniforms.
     if (static int diag_left = 6; diag_left > 0) {
         bool video = false;
         for (const gvk::Texture &t : d.textures) video |= t.slot != 0;
@@ -1881,16 +1886,6 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
                 }
                 logf("videodiag:  uniforms %s (%u B):%s", u ? "fragmento" : "vértice", u ? d.frag_uniforms_size : d.vert_uniforms_size,
                      vals.c_str());
-            }
-            const std::string dir = data_path() + "/videodiag";
-            std::filesystem::create_directories(dir);
-            for (int k = 0; k < 2; k++) {
-                char nome[96];
-                std::snprintf(nome, sizeof nome, "/%s_%08x.spv", k ? "fs" : "vs", k ? fp->program : vp->program);
-                if (FILE *f = std::fopen((dir + nome).c_str(), "wb")) {
-                    std::fwrite(k ? (const void *)d.fs : (const void *)d.vs, 1, k ? d.fs_size : d.vs_size, f);
-                    std::fclose(f);
-                }
             }
         }
     }
