@@ -46,7 +46,16 @@ jobs:
           "$NM" -D --defined-only oficial/x/lib/arm64-v8a/libvitart.so | awk '{print $NF}' | sort -u > velho.txt
           "$NM" -D --defined-only build/lib/libvitart.so | awk '{print $NF}' | sort -u > novo.txt
           echo "símbolos exportados: oficial $(wc -l < velho.txt), novo $(wc -l < novo.txt)"
-          FALTAM=$(comm -23 velho.txt novo.txt)
+          # o que importa: os símbolos do libvitart.so que as outras bibliotecas do APK (módulos do jogo, shim) usam.
+          # Diferenças em instâncias internas da libc++ (outra versão do NDK) não contam.
+          unzip -o -q "$APK" 'lib/arm64-v8a/*.so' -d oficial/x
+          for f in oficial/x/lib/arm64-v8a/*.so; do
+            [ "$(basename "$f")" = libvitart.so ] || "$NM" -D --undefined-only "$f" | awk '{print $NF}'
+          done | sort -u > usados.txt
+          comm -12 velho.txt usados.txt > precisa.txt
+          echo "símbolos do libvitart.so usados pelas outras bibliotecas: $(wc -l < precisa.txt)"
+          echo "só no oficial (informativo):"; comm -23 velho.txt novo.txt || true
+          FALTAM=$(comm -23 precisa.txt novo.txt)
           if [ -n "$FALTAM" ]; then echo "faltam no novo:"; echo "$FALTAM"; exit 1; fi
 
       - name: Chave de assinatura
