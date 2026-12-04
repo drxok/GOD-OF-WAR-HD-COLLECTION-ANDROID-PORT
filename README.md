@@ -17,7 +17,7 @@
 </div>
 
 > [!NOTE]
-> **🇧🇷 Este é um fork** de [luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT](https://github.com/luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT) com correções para celulares com **Adreno 6xx usando o driver da Qualcomm** (quando o Turnip não carrega), testadas num **Moto Edge 2020** (Adreno 620, Android 12). Veja [Correções deste fork](#correções-deste-fork).
+> **🇧🇷 Este é um fork** de [luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT](https://github.com/luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT) com correções para celulares com **Adreno 6xx usando o driver da Qualcomm** (quando o Turnip não carrega), testadas num **Moto Edge 2020** (Adreno 620, Android 11). Veja [Correções deste fork](#correções-deste-fork).
 
 ## Correções deste fork
 
