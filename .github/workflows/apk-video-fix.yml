@@ -31,6 +31,9 @@ jobs:
           export ANDROID_NDK="$ANDROID_NDK_LATEST_HOME"
           echo "NDK: $ANDROID_NDK"
           PYTHON=python3 JOBS=$(nproc) bash scripts/build-android-runtime.sh
+          # shim do Vulkan e ganchos da libadrenotools (troca de driver: Turnip); linkernsbypass com o caminho pelo linker64
+          bash scripts/build-android-vkshim.sh
+          ls -la build/lib
 
       - name: Baixar o APK oficial ${{ env.VERSAO }}
         env:
@@ -88,8 +91,13 @@ jobs:
           APK=$(ls oficial/*.apk | head -1)
           cp "$APK" base.apk
           zip -q -d base.apk 'META-INF/*' || true
-          mkdir -p troca/lib/arm64-v8a && cp build/lib/libvitart.so troca/lib/arm64-v8a/
-          (cd troca && zip -q ../base.apk lib/arm64-v8a/libvitart.so)
+          mkdir -p troca/lib/arm64-v8a
+          LIBS="libvitart.so libvkshim.so libhook_impl.so libmain_hook.so libfile_redirect_hook.so libgsl_alloc_hook.so"
+          for l in $LIBS; do
+            unzip -l "$APK" "lib/arm64-v8a/$l" >/dev/null || { echo "o APK oficial não tem $l"; exit 1; }
+            cp "build/lib/$l" troca/lib/arm64-v8a/
+          done
+          (cd troca && zip -q ../base.apk lib/arm64-v8a/*.so)
           # parte Java: tela cheia também na faixa da câmera (GameActivity.telaCheia, scripts/patch-smali-tela-cheia.py)
           curl -sSL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
           java -jar apktool.jar d -r -f -o dec "$APK"
