@@ -1815,6 +1815,85 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
         }
         d.textures.push_back(t);
     }
+    // Diagnóstico do vídeo verde (fork drxok): nos primeiros desenhos com textura de vídeo (Texture::slot), o log leva
+    // os descritores das texturas, os vértices e os uniforms, e os SPIR-V do desenho vão para <dados>/videodiag.
+    if (static int diag_left = 6; diag_left > 0) {
+        bool video = false;
+        for (const gvk::Texture &t : d.textures) video |= t.slot != 0;
+        if (video) {
+            diag_left--;
+            logf("videodiag: desenho prim %u, %u vértices, %u índices, vp 0x%08x fp 0x%08x, vs %u B fs %u B, blend %d 0x%08x, alvo 0x%08x %ux%u",
+                 d.prim, nv, d.index_count, vp->program, fp->program, d.vs_size, d.fs_size, (int)d.has_blend, d.blend, d.target_addr,
+                 d.target_w, d.target_h);
+            for (uint32_t i = 0; i < 16; i++) {
+                if (!c.textures[i]) continue;
+                const uint32_t *w = ptr<uint32_t>(c.textures[i]);
+                const gxmtex::Info inf = gxmtex::describe(w);
+                logf("videodiag:  tex %u: palavras %08x %08x %08x %08x, %ux%u tipo %u base 0x%08x swz %u dados 0x%08x stride %u", i, w[0], w[1],
+                     w[2], w[3], inf.width, inf.height, inf.type, inf.base, inf.swizzle, inf.data, inf.stride);
+            }
+            for (const gvk::Texture &t : d.textures) {
+                uint32_t px0 = 0;
+                if (t.rgba) std::memcpy(&px0, t.rgba + ((size_t)(t.height / 2) * t.width + t.width / 2) * 4, 4);
+                logf("videodiag:  binding %u: %ux%u alvo 0x%08x slot %d mag %u min %u u %u v %u mips %u mipf %u bias %u, pixel do meio %08x",
+                     t.binding, t.width, t.height, t.target_addr, (int)(t.slot != 0), t.mag, t.min, t.addr_u, t.addr_v, t.mip_count,
+                     t.mip_filter, t.lod_bias, px0);
+            }
+            for (const gvk::VertexAttr &a : d.raw_attrs) {
+                const gvk::VertexStream &s = d.raw_streams[a.stream];
+                std::string vals;
+                for (uint32_t v = 0; v < std::min<uint32_t>(nv, 4); v++) {
+                    char b[96];
+                    const uint8_t *p = s.data + (size_t)v * s.stride + a.offset;
+                    if (a.fmt == 9) {
+                        float f[4] = {};
+                        std::memcpy(f, p, 4 * std::min<uint32_t>(a.comps, 4));
+                        std::snprintf(b, sizeof b, " (%g %g %g %g)", f[0], f[1], f[2], f[3]);
+                    } else {
+                        std::snprintf(b, sizeof b, " [%02x%02x%02x%02x%02x%02x%02x%02x]", p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
+                    }
+                    vals += b;
+                }
+                logf("videodiag:  atributo loc %u stream %u desl %u fmt %u x%u stride %u:%s", a.location, a.stream, a.offset, a.fmt, a.comps,
+                     s.stride, vals.c_str());
+            }
+            if (d.raw_attrs.empty())
+                for (size_t k = 0; k < locs.size(); k++) {
+                    std::string vals;
+                    for (uint32_t v = 0; v < std::min<uint32_t>(nv, 4); v++) {
+                        char b[96];
+                        const float *f = d.attrs + (k * nv + v) * 4;
+                        std::snprintf(b, sizeof b, " (%g %g %g %g)", f[0], f[1], f[2], f[3]);
+                        vals += b;
+                    }
+                    logf("videodiag:  atributo (CPU) loc %zu:%s", k, vals.c_str());
+                }
+            for (int u = 0; u < 2; u++) {
+                const uint8_t *ub = u ? d.frag_uniforms : d.vert_uniforms;
+                const uint32_t n = std::min<uint32_t>(u ? d.frag_uniforms_size : d.vert_uniforms_size, 128) / 4;
+                std::string vals;
+                for (uint32_t k = 0; ub && k < n; k++) {
+                    float f;
+                    std::memcpy(&f, ub + 4 * k, 4);
+                    char b[32];
+                    std::snprintf(b, sizeof b, " %g", f);
+                    vals += b;
+                }
+                logf("videodiag:  uniforms %s (%u B):%s", u ? "fragmento" : "vértice", u ? d.frag_uniforms_size : d.vert_uniforms_size,
+                     vals.c_str());
+            }
+            const std::string dir = data_path() + "/videodiag";
+            std::filesystem::create_directories(dir);
+            for (int k = 0; k < 2; k++) {
+                char nome[96];
+                std::snprintf(nome, sizeof nome, "/%s_%08x.spv", k ? "fs" : "vs", k ? fp->program : vp->program);
+                if (FILE *f = std::fopen((dir + nome).c_str(), "wb")) {
+                    std::fwrite(k ? (const void *)d.fs : (const void *)d.vs, 1, k ? d.fs_size : d.vs_size, f);
+                    std::fclose(f);
+                }
+            }
+        }
+    }
     if (c.vuniform) { // a última projeção de perspectiva, pro jogo projetar coisas na tela (last_projection)
         static const bool tf_diag = getenv("VITART_ENEMYLOG") != nullptr; // só no diagnóstico: custa por desenho
         if (const int ti = pbr_prog(vp->program).vi.transforms; tf_diag && ti >= 0 && (uint32_t)ti + 16 <= vsize / 4) {
