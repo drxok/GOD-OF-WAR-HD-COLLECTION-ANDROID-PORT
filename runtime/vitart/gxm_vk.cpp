@@ -42,6 +42,9 @@
 #include <unordered_map>
 #ifdef __ANDROID__
 #include <dlfcn.h>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 #endif
 
 namespace vt {
@@ -2041,6 +2044,33 @@ bool init(bool validation, bool window) {
         g_qcom_blob = pp.vendorID == 0x5143 && std::strncmp(pp.deviceName, "Adreno", 6) == 0;
         vt::logf("vitart: Vulkan em %s (driver 0x%x), profundidade %s%s%s", pp.deviceName, pp.driverVersion,
                  kDepth == VK_FORMAT_D24_UNORM_S8_UINT ? "D24S8" : "D32S8", *carga ? "; " : "", carga);
+#ifdef __ANDROID__
+        // Driver escolhido (Turnip etc.) não abriu: o motivo da libadrenotools só vai para o logcat. As linhas dela, do
+        // linker e do shim (o app lê o próprio log sem permissão) vão para o vitart.log, junto com a versão do Android.
+        if (std::strstr(carga, "não abriu")) {
+            char rel[PROP_VALUE_MAX] = "", sdk[PROP_VALUE_MAX] = "";
+            __system_property_get("ro.build.version.release", rel);
+            __system_property_get("ro.build.version.sdk", sdk);
+            vt::logf("vitart: driver próprio não abriu; Android %s (API %s). Mensagens do sistema:", rel, sdk);
+            if (FILE *lc = popen("logcat -d -v brief -t 3000 2>/dev/null", "r")) {
+                char linha[512];
+                int n = 0;
+                while (std::fgets(linha, sizeof linha, lc) && n < 60) {
+                    if (!std::strstr(linha, "adrenotools") && !std::strstr(linha, "linker") && !std::strstr(linha, "vitart-vk") &&
+                        !std::strstr(linha, "nsbypass") && !std::strstr(linha, "namespace") && !std::strstr(linha, "freedreno") &&
+                        !std::strstr(linha, "hook"))
+                        continue;
+                    linha[std::strcspn(linha, "\r\n")] = 0;
+                    vt::logf("vitart:   logcat: %s", linha);
+                    n++;
+                }
+                pclose(lc);
+                if (!n) vt::logf("vitart:   logcat: nenhuma linha da libadrenotools ou do linker");
+            }
+            // o status inteiro (a linha acima corta no fim)
+            for (size_t k = 0, len = std::strlen(carga); k < len; k += 200) vt::logf("vitart:   status: %.200s", carga + k);
+        }
+#endif
     }
     VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
