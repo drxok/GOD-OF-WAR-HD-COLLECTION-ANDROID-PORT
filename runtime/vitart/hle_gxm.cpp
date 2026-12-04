@@ -1923,25 +1923,8 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
             }
         }
     }
-    // Diagnóstico dos blocos (fork drxok): cada programa de fragmento que usa textura além do binding 0, uma vez, com o
-    // que cada binding lê. VITART_PULAR_FP=0x...,0x... pula os desenhos desses programas (para achar o culpado).
+    // VITART_PULAR_FP=0x...,0x... pula os desenhos desses programas de fragmento (diagnóstico, fork drxok)
     {
-        bool extra = false;
-        for (const gvk::Texture &t : d.textures) extra |= t.binding > 0;
-        static std::set<uint32_t> fp_vistos;
-        if (extra && fp_vistos.size() < 80 && fp_vistos.insert(fp->program).second) {
-            std::string desc;
-            for (const gvk::Texture &t : d.textures) {
-                char b[160];
-                const gxmtex::Info inf = gxmtex::describe(ptr<uint32_t>(c.textures[t.binding]));
-                std::snprintf(b, sizeof b, " [b%u %ux%u %s0x%08x tipo %u base 0x%08x swz %u u%u v%u mag%u]", t.binding, t.width, t.height,
-                              t.depth ? "prof " : t.target_addr ? "alvo " : "", t.target_addr ? t.target_addr : inf.data, inf.type, inf.base,
-                              inf.swizzle, t.addr_u, t.addr_v, t.mag);
-                desc += b;
-            }
-            logf("multitex: fp 0x%08x vp 0x%08x prim %u %u vért, blend %d 0x%08x, alvo 0x%08x %ux%u:%s", fp->program, vp->program, d.prim, nv,
-                 (int)d.has_blend, d.blend, d.target_addr, d.target_w, d.target_h, desc.c_str());
-        }
         static const std::set<uint32_t> pular = [] {
             std::set<uint32_t> r;
             if (const char *e = getenv("VITART_PULAR_FP"))
@@ -1958,75 +1941,6 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
             d.raw_streams.swap(raw_streams), d.raw_attrs.swap(raw_attrs), d.textures.swap(tex_tls);
             keep.clear();
             return;
-        }
-    }
-    // Diagnóstico do vídeo verde (fork drxok): nos primeiros desenhos com textura de vídeo (Texture::slot), o log leva
-    // os descritores das texturas, os vértices e e os uniforms.
-    if (static int diag_left = 6; diag_left > 0) {
-        bool video = false;
-        for (const gvk::Texture &t : d.textures) video |= t.slot != 0;
-        if (video) {
-            diag_left--;
-            logf("videodiag: desenho prim %u, %u vértices, %u índices, vp 0x%08x fp 0x%08x, vs %u B fs %u B, blend %d 0x%08x, alvo 0x%08x %ux%u",
-                 d.prim, nv, d.index_count, vp->program, fp->program, d.vs_size, d.fs_size, (int)d.has_blend, d.blend, d.target_addr,
-                 d.target_w, d.target_h);
-            for (uint32_t i = 0; i < 16; i++) {
-                if (!c.textures[i]) continue;
-                const uint32_t *w = ptr<uint32_t>(c.textures[i]);
-                const gxmtex::Info inf = gxmtex::describe(w);
-                logf("videodiag:  tex %u: palavras %08x %08x %08x %08x, %ux%u tipo %u base 0x%08x swz %u dados 0x%08x stride %u", i, w[0], w[1],
-                     w[2], w[3], inf.width, inf.height, inf.type, inf.base, inf.swizzle, inf.data, inf.stride);
-            }
-            for (const gvk::Texture &t : d.textures) {
-                uint32_t px0 = 0;
-                if (t.rgba) std::memcpy(&px0, t.rgba + ((size_t)(t.height / 2) * t.width + t.width / 2) * 4, 4);
-                logf("videodiag:  binding %u: %ux%u alvo 0x%08x slot %d mag %u min %u u %u v %u mips %u mipf %u bias %u, pixel do meio %08x",
-                     t.binding, t.width, t.height, t.target_addr, (int)(t.slot != 0), t.mag, t.min, t.addr_u, t.addr_v, t.mip_count,
-                     t.mip_filter, t.lod_bias, px0);
-            }
-            for (const gvk::VertexAttr &a : d.raw_attrs) {
-                const gvk::VertexStream &s = d.raw_streams[a.stream];
-                std::string vals;
-                for (uint32_t v = 0; v < std::min<uint32_t>(nv, 4); v++) {
-                    char b[96];
-                    const uint8_t *p = s.data + (size_t)v * s.stride + a.offset;
-                    if (a.fmt == 9) {
-                        float f[4] = {};
-                        std::memcpy(f, p, 4 * std::min<uint32_t>(a.comps, 4));
-                        std::snprintf(b, sizeof b, " (%g %g %g %g)", f[0], f[1], f[2], f[3]);
-                    } else {
-                        std::snprintf(b, sizeof b, " [%02x%02x%02x%02x%02x%02x%02x%02x]", p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
-                    }
-                    vals += b;
-                }
-                logf("videodiag:  atributo loc %u stream %u desl %u fmt %u x%u stride %u:%s", a.location, a.stream, a.offset, a.fmt, a.comps,
-                     s.stride, vals.c_str());
-            }
-            if (d.raw_attrs.empty())
-                for (size_t k = 0; k < locs.size(); k++) {
-                    std::string vals;
-                    for (uint32_t v = 0; v < std::min<uint32_t>(nv, 4); v++) {
-                        char b[96];
-                        const float *f = d.attrs + (k * nv + v) * 4;
-                        std::snprintf(b, sizeof b, " (%g %g %g %g)", f[0], f[1], f[2], f[3]);
-                        vals += b;
-                    }
-                    logf("videodiag:  atributo (CPU) loc %zu:%s", k, vals.c_str());
-                }
-            for (int u = 0; u < 2; u++) {
-                const uint8_t *ub = u ? d.frag_uniforms : d.vert_uniforms;
-                const uint32_t n = std::min<uint32_t>(u ? d.frag_uniforms_size : d.vert_uniforms_size, 128) / 4;
-                std::string vals;
-                for (uint32_t k = 0; ub && k < n; k++) {
-                    float f;
-                    std::memcpy(&f, ub + 4 * k, 4);
-                    char b[32];
-                    std::snprintf(b, sizeof b, " %g", f);
-                    vals += b;
-                }
-                logf("videodiag:  uniforms %s (%u B):%s", u ? "fragmento" : "vértice", u ? d.frag_uniforms_size : d.vert_uniforms_size,
-                     vals.c_str());
-            }
         }
     }
     if (c.vuniform) { // a última projeção de perspectiva, pro jogo projetar coisas na tela (last_projection)

@@ -16,6 +16,29 @@
 
 </div>
 
+> [!NOTE]
+> **🇧🇷 Este é um fork** de [luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT](https://github.com/luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT) com correções para celulares com **Adreno 6xx usando o driver da Qualcomm** (quando o Turnip não carrega), testadas num **Moto Edge 2020** (Adreno 620, Android 12). Veja [Correções deste fork](#correções-deste-fork).
+
+## Correções deste fork
+
+Baseado na versão oficial **v0.1.4**. O APK sai pronto na release [**v0.1.4-video-fix**](../../releases/tag/v0.1.4-video-fix), montado pelo GitHub Actions ([`apk-video-fix.yml`](.github/workflows/apk-video-fix.yml)): ele compila o `libvitart.so` deste fork, coloca no APK oficial (que traz os módulos do jogo, que não estão no repositório), aplica o ajuste da tela cheia na parte Java e assina de novo.
+
+| Problema | Causa | Correção |
+|---|---|---|
+| Vídeos do jogo (Bink) **verdes** | O conjunto de texturas era escrito numa só `VkWriteDescriptorSet` com `descriptorCount = 16`, passando de um binding para o seguinte. O driver da Qualcomm só preenchia o binding 0: o brilho do vídeo aparecia e a cor (bindings 1 e 2) era lida como zero. | Uma escrita por binding (`gxm_vk.cpp`). |
+| Vídeo com mipmaps e *lod bias* absurdos | Nas texturas lineares com passo (tipo 6, o vídeo), os bits da palavra 0 guardam o passo da linha, e eram lidos como filtro, mipmaps e bias. | Tipo 6 sem mipmaps, um nível só (`hle_gxm.cpp`). |
+| **Quadrados** cobrindo a cena (navio) depois da correção acima | O jogo deixa texturas antigas presas em unidades que o shader não lê (às vezes o próprio alvo do desenho); um efeito de névoa lido no binding 1 saía embaralhado nesse driver. | Só entram os bindings que o SPIR-V declara; no driver da Qualcomm, texturas além da primeira só no vídeo, como era antes (`VITART_SO_BINDING0=0` desliga). |
+| **Faixa preta do lado da câmera** (notch) | Do Android 11 ao 14 faltava `Window.setDecorFitsSystemWindows(false)`: a janela cabia dentro do recorte da câmera mesmo com `SHORT_EDGES`. | Chamada em `GameActivity.telaCheia()` e fundo da janela preto. |
+| Vídeo verde até o fim quando faltava memória de vídeo | Uma imagem criada sem memória ficava pela metade e era reaproveitada pelo vídeo. | A imagem pela metade é desfeita e as texturas paradas saem da memória logo (`make_image`). |
+
+**Instalar:** desinstale o app oficial antes (o APK do fork é assinado com outra chave; a pasta `God of War Collection` com o jogo continua no armazenamento) e não aceite a atualização automática do app, que volta para a versão oficial.
+
+**Moto Edge / telas curvas:** se aparecer uma faixa com o papel de parede na borda comprida, ligue a **Tela de bordas** (*Edge display*) para o app em *Configurações > Tela > Avançado*.
+
+**Ainda em aberto:** um verde rápido, de tela inteira, na passagem de um vídeo para outro (o log grava linhas `passagem:` para investigar), e o Turnip não carrega nesse aparelho (`libhardware.so` fora do namespace do app), por isso o driver da Qualcomm.
+
+---
+
 > [!WARNING]
 > **🇧🇷 PROJETO DE DEMONSTRAÇÃO. NÃO HÁ SUPORTE.** Este repositório mostra uma técnica (recompilação estática de um jogo do PS Vita para Android). Ele é publicado como está: não há suporte, garantia, prazo nem atendimento de issues ou pedidos. Pode não funcionar no seu aparelho.
 >
