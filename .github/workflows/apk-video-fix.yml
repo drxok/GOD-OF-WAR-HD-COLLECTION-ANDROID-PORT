@@ -11,6 +11,11 @@ on:
 permissions:
   contents: write
 
+# um build por vez; o mais novo cancela o que está na fila (a release sempre do último commit)
+concurrency:
+  group: apk
+  cancel-in-progress: true
+
 env:
   ORIGINAL: luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT
   VERSAO: "0.1.4" # versão oficial com que o código deste fork casa (os módulos do jogo são dela)

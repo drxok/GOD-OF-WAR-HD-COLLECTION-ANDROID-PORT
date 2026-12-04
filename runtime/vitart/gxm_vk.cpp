@@ -717,6 +717,7 @@ bool copiar_snap(Snap &sn, Image &src, bool depth, uint64_t ver) {
 }
 // Mapas neutros do PBR (mapa ausente no desenho): normal reta e ORM com peso 0 (fica a cor original).
 Image g_pbr_flat, g_pbr_none;
+Image g_zero; // 1x1 (0, 0, 0, 0): o que o driver da Qualcomm devolvia nos bindings não escritos (VITART_SO_BINDING0)
 
 // Samplers por combinação de filtro e endereçamento do jogo (são poucas).
 std::map<uint32_t, VkSampler> g_samplers;
@@ -2200,9 +2201,9 @@ bool init(bool validation, bool window) {
     }
     // A janela nasce na primeira apresentação: as mensagens só chegam à thread que a criou, e quem
     // apresenta é a thread de vídeo, não a que inicializa.
-    const uint8_t flat[4] = {128, 128, 255, 255}, none[4] = {255, 204, 0, 0};
+    const uint8_t flat[4] = {128, 128, 255, 255}, none[4] = {255, 204, 0, 0}, zero[4] = {0, 0, 0, 0};
     if (!frame_reserve(1024) || !upload_texture(g_white, 1, 1, white) || !upload_texture(g_pbr_flat, 1, 1, flat) ||
-        !upload_texture(g_pbr_none, 1, 1, none))
+        !upload_texture(g_pbr_none, 1, 1, none) || !upload_texture(g_zero, 1, 1, zero))
         return false;
     return frame_flush(true);
 }
@@ -2830,6 +2831,14 @@ bool draw(const Draw &d) {
     g_stats.draws++;
     Timer tdesc(g_stats.desc_ns);
 
+    // Comparação (VITART_SO_BINDING0=1): os bindings 1+ leem zero, como antes da escrita por binding no driver da
+    // Qualcomm, menos no vídeo (texturas com slot), que precisa da cor nos bindings 1 e 2.
+    if (static const bool so0 = getenv("VITART_SO_BINDING0") && *getenv("VITART_SO_BINDING0") == '1'; so0) {
+        bool video = false;
+        for (const Texture &t : d.textures) video |= t.slot != 0;
+        if (!video)
+            for (uint32_t b = 1; b < kTexBindings; b++) img_info[b] = {g_sampler, g_zero.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    }
     (void)vurange, (void)furange;
     VkDescriptorSet sets[3] = {g_ubsets[g_fi][0], VK_NULL_HANDLE, g_ubsets[g_fi][1]};
     {
@@ -3104,7 +3113,7 @@ void shutdown() {
         destroy(kv.second.color), destroy(kv.second.depth);
     }
     destroy(g_white);
-    destroy(g_pbr_flat), destroy(g_pbr_none);
+    destroy(g_pbr_flat), destroy(g_pbr_none), destroy(g_zero);
     for (auto &kv : g_samplers)
         if (kv.second != g_sampler) vkDestroySampler(g_dev, kv.second, nullptr);
     vkDestroySampler(g_dev, g_sampler, nullptr);

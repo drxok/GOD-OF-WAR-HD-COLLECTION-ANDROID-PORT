@@ -1820,6 +1820,43 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
         }
         d.textures.push_back(t);
     }
+    // Diagnóstico dos blocos (fork drxok): cada programa de fragmento que usa textura além do binding 0, uma vez, com o
+    // que cada binding lê. VITART_PULAR_FP=0x...,0x... pula os desenhos desses programas (para achar o culpado).
+    {
+        bool extra = false;
+        for (const gvk::Texture &t : d.textures) extra |= t.binding > 0;
+        static std::set<uint32_t> fp_vistos;
+        if (extra && fp_vistos.size() < 80 && fp_vistos.insert(fp->program).second) {
+            std::string desc;
+            for (const gvk::Texture &t : d.textures) {
+                char b[160];
+                const gxmtex::Info inf = gxmtex::describe(ptr<uint32_t>(c.textures[t.binding]));
+                std::snprintf(b, sizeof b, " [b%u %ux%u %s0x%08x tipo %u base 0x%08x swz %u u%u v%u mag%u]", t.binding, t.width, t.height,
+                              t.depth ? "prof " : t.target_addr ? "alvo " : "", t.target_addr ? t.target_addr : inf.data, inf.type, inf.base,
+                              inf.swizzle, t.addr_u, t.addr_v, t.mag);
+                desc += b;
+            }
+            logf("multitex: fp 0x%08x vp 0x%08x prim %u %u vért, blend %d 0x%08x, alvo 0x%08x %ux%u:%s", fp->program, vp->program, d.prim, nv,
+                 (int)d.has_blend, d.blend, d.target_addr, d.target_w, d.target_h, desc.c_str());
+        }
+        static const std::set<uint32_t> pular = [] {
+            std::set<uint32_t> r;
+            if (const char *e = getenv("VITART_PULAR_FP"))
+                for (const char *q = e; *q;) {
+                    char *fim;
+                    const unsigned long v = std::strtoul(q, &fim, 0);
+                    if (fim == q) break;
+                    r.insert((uint32_t)v);
+                    q = *fim ? fim + 1 : fim;
+                }
+            return r;
+        }();
+        if (!pular.empty() && pular.count(fp->program)) {
+            d.raw_streams.swap(raw_streams), d.raw_attrs.swap(raw_attrs), d.textures.swap(tex_tls);
+            keep.clear();
+            return;
+        }
+    }
     // Diagnóstico do vídeo verde (fork drxok): nos primeiros desenhos com textura de vídeo (Texture::slot), o log leva
     // os descritores das texturas, os vértices e e os uniforms.
     if (static int diag_left = 6; diag_left > 0) {
