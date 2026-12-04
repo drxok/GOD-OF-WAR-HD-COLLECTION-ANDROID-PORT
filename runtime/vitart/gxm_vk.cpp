@@ -717,6 +717,7 @@ bool copiar_snap(Snap &sn, Image &src, bool depth, uint64_t ver) {
 }
 // Mapas neutros do PBR (mapa ausente no desenho): normal reta e ORM com peso 0 (fica a cor original).
 Image g_pbr_flat, g_pbr_none;
+bool g_qcom_blob = false; // driver da Qualcomm (não o Turnip): ver so0 em draw()
 Image g_zero; // 1x1 (0, 0, 0, 0): o que o driver da Qualcomm devolvia nos bindings não escritos (VITART_SO_BINDING0)
 
 // Samplers por combinação de filtro e endereçamento do jogo (são poucas).
@@ -2036,6 +2037,8 @@ bool init(bool validation, bool window) {
             std::fclose(f);
         }
 #endif
+        // o Turnip se apresenta como "Turnip Adreno (TM) ..."; o driver da Qualcomm, só "Adreno (TM) ..."
+        g_qcom_blob = pp.vendorID == 0x5143 && std::strncmp(pp.deviceName, "Adreno", 6) == 0;
         vt::logf("vitart: Vulkan em %s (driver 0x%x), profundidade %s%s%s", pp.deviceName, pp.driverVersion,
                  kDepth == VK_FORMAT_D24_UNORM_S8_UINT ? "D24S8" : "D32S8", *carga ? "; " : "", carga);
     }
@@ -2831,9 +2834,17 @@ bool draw(const Draw &d) {
     g_stats.draws++;
     Timer tdesc(g_stats.desc_ns);
 
-    // Comparação (VITART_SO_BINDING0=1): os bindings 1+ leem zero, como antes da escrita por binding no driver da
-    // Qualcomm, menos no vídeo (texturas com slot), que precisa da cor nos bindings 1 e 2.
-    if (static const bool so0 = getenv("VITART_SO_BINDING0") && *getenv("VITART_SO_BINDING0") == '1'; so0) {
+    // Driver da Qualcomm (Adreno 6xx sem Turnip): os bindings 1+ leem zero, como antes da escrita por binding, menos no
+    // vídeo (texturas com slot), que precisa da cor nos bindings 1 e 2. Com eles preenchidos, o efeito que mistura a
+    // névoa/ar do navio (tela feita da profundidade, lida no binding 1) cobria a cena de quadrados nesse driver.
+    // VITART_SO_BINDING0=1 liga em qualquer driver, =0 desliga.
+    static const bool so0 = [] {
+        const char *e = getenv("VITART_SO_BINDING0");
+        const bool on = e && *e ? *e == '1' : g_qcom_blob;
+        if (on) vt::logf("vitart: texturas além da primeira só no vídeo (driver da Qualcomm; VITART_SO_BINDING0=0 desliga)");
+        return on;
+    }();
+    if (so0) {
         bool video = false;
         for (const Texture &t : d.textures) video |= t.slot != 0;
         if (!video)

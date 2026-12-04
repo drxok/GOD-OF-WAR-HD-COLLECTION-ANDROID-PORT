@@ -1853,6 +1853,39 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
         }
         d.textures.push_back(t);
     }
+    // Vídeo começando (memória nova do Bink, ainda sem quadro decodificado): planos de cor todos zero viram verde na conta
+    // YUV -> RGB. Com os dois planos de cor (bindings 1 e 2, U8 com passo) ainda zerados, eles entram como cor neutra
+    // (128): a passagem de um vídeo para o outro fica preta, não verde.
+    if (d.textures.size() == 3) {
+        const gvk::Texture *cor[2] = {};
+        for (const gvk::Texture &t : d.textures)
+            if (t.binding == 1 || t.binding == 2) cor[t.binding - 1] = &t;
+        auto zerado = [&](const gvk::Texture *t) {
+            if (!t || t->target_addr || !c.textures[t->binding]) return false;
+            const gxmtex::Info inf = gxmtex::describe(ptr<uint32_t>(c.textures[t->binding]));
+            if (inf.type != 6 || inf.base != 0 || !inf.data || !inf.stride || inf.width > 2048 || inf.height > 2048) return false;
+            const uint8_t *p = ptr<uint8_t>(inf.data);
+            const size_t n = (size_t)inf.stride * (inf.height - 1) + inf.width;
+            for (size_t k = 0; k < n; k++)
+                if (p[k]) return false;
+            return true;
+        };
+        if (cor[0] && cor[1] && zerado(cor[0]) && zerado(cor[1])) {
+            static std::mutex m;
+            static std::unordered_map<uint64_t, std::unique_ptr<std::vector<uint8_t>>> neutros; // nunca liberados
+            for (gvk::Texture &t : d.textures) {
+                if (t.binding == 0) continue;
+                const uint64_t k = 0x4e45555452000000ull ^ ((uint64_t)t.width << 16 | t.height);
+                const std::lock_guard<std::mutex> lock(m);
+                auto &v = neutros[k];
+                if (!v) {
+                    v = std::make_unique<std::vector<uint8_t>>((size_t)t.width * t.height * 4, (uint8_t)128);
+                    for (size_t q = 3; q < v->size(); q += 4) (*v)[q] = 255;
+                }
+                t.rgba = v->data(), t.key = k, t.slot = 0;
+            }
+        }
+    }
     // Diagnóstico dos blocos (fork drxok): cada programa de fragmento que usa textura além do binding 0, uma vez, com o
     // que cada binding lê. VITART_PULAR_FP=0x...,0x... pula os desenhos desses programas (para achar o culpado).
     {
@@ -1956,17 +1989,6 @@ static void vk_draw_impl(Context &c, uint32_t prim, uint32_t itype, uint32_t ida
                 }
                 logf("videodiag:  uniforms %s (%u B):%s", u ? "fragmento" : "vértice", u ? d.frag_uniforms_size : d.vert_uniforms_size,
                      vals.c_str());
-            }
-            // os SPIR-V do desenho (vértice e fragmento) em <dados>/videodiag, para conferir fora do celular
-            const std::string dir = data_path() + "/videodiag";
-            std::filesystem::create_directories(dir);
-            for (int k = 0; k < 2; k++) {
-                char nome[96];
-                std::snprintf(nome, sizeof nome, "/%s_%08x.spv", k ? "fs" : "vs", k ? fp->program : vp->program);
-                if (FILE *f = std::fopen((dir + nome).c_str(), "wb")) {
-                    std::fwrite(k ? (const void *)d.fs : (const void *)d.vs, 1, k ? d.fs_size : d.vs_size, f);
-                    std::fclose(f);
-                }
             }
         }
     }
