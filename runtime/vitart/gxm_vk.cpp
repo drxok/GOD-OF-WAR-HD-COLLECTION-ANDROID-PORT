@@ -782,7 +782,17 @@ bool upload_texture(Image &im, uint32_t w, uint32_t h, const uint8_t *rgba, bool
                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, mips))
         return false;
     g_stats.uploads++;
-    const VkDeviceSize at = ring_put(rgba, (VkDeviceSize)w * h * 4, 16);
+    // Linha da cópia em múltiplos de 16 texels (64 bytes) e início alinhado a 64: o driver da Qualcomm (Adreno 6xx)
+    // copiava errado (zeros) as linhas de largura fora disso, como a cor do vídeo Bink (360 texels = 1440 bytes) -> o
+    // vídeo saía verde, só com o brilho. A sobra de cada linha fica no anel e não entra na imagem.
+    const uint32_t linha = (w + 15) & ~15u;
+    VkDeviceSize at;
+    if (linha == w) {
+        at = ring_put(rgba, (VkDeviceSize)w * h * 4, 64);
+    } else {
+        at = ring_put(nullptr, (VkDeviceSize)linha * h * 4, 64);
+        for (uint32_t y = 0; y < h; y++) std::memcpy(g_ring_ptr + at + (size_t)y * linha * 4, rgba + (size_t)y * w * 4, (size_t)w * 4);
+    }
     // no comando de envios (antes do quadro), sem fechar a passada; fora de um quadro gravando, no próprio g_cmd
     static const bool inline_up = getenv("VITART_VK_UPLOAD_INLINE") != nullptr;
     const bool separado = !inline_up && g_recording && g_cur == g_cmd && g_upcmds[g_fi];
@@ -802,6 +812,7 @@ bool upload_texture(Image &im, uint32_t w, uint32_t h, const uint8_t *rgba, bool
     barrier(im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy c{};
     c.bufferOffset = at;
+    c.bufferRowLength = linha;
     c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     c.imageExtent = {w, h, 1};
     vkCmdCopyBufferToImage(cb, g_ring.buf, im.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
@@ -2190,7 +2201,7 @@ bool init(bool validation, bool window) {
     // A janela nasce na primeira apresentação: as mensagens só chegam à thread que a criou, e quem
     // apresenta é a thread de vídeo, não a que inicializa.
     const uint8_t flat[4] = {128, 128, 255, 255}, none[4] = {255, 204, 0, 0};
-    if (!frame_reserve(64) || !upload_texture(g_white, 1, 1, white) || !upload_texture(g_pbr_flat, 1, 1, flat) ||
+    if (!frame_reserve(1024) || !upload_texture(g_white, 1, 1, white) || !upload_texture(g_pbr_flat, 1, 1, flat) ||
         !upload_texture(g_pbr_none, 1, 1, none))
         return false;
     return frame_flush(true);
@@ -2642,12 +2653,12 @@ bool draw(const Draw &d) {
         const Texture &t = d.textures[i];
         if (t.target_addr || !t.rgba) continue;
         keys[i] = t.key ? t.key : fnv(t.rgba, (size_t)t.width * t.height * 4, fnv(&t.width, 8));
-        if (!g_textures.count(keys[i])) need += (VkDeviceSize)t.width * t.height * 4 + 16;
+        if (!g_textures.count(keys[i])) need += (VkDeviceSize)((t.width + 15) & ~15u) * t.height * 4 + 64;
     }
     if (d.pbr) {
         need += sizeof d.pbr_params + g_ssbo_align;
         for (const Texture &t : d.pbr_maps)
-            if (t.rgba && t.key && !g_textures.count(t.key)) need += (VkDeviceSize)t.width * t.height * 4 + 16;
+            if (t.rgba && t.key && !g_textures.count(t.key)) need += (VkDeviceSize)((t.width + 15) & ~15u) * t.height * 4 + 64;
     }
     if (!frame_reserve(need)) return false;
     Target *tgt;
