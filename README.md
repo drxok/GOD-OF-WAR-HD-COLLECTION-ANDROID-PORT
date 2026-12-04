@@ -17,11 +17,11 @@
 </div>
 
 > [!NOTE]
-> **🇧🇷 Este é um fork** de [luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT](https://github.com/luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT) com correções para celulares com **Adreno 6xx usando o driver da Qualcomm** (quando o Turnip não carrega), testadas num **Moto Edge 2020** (Adreno 620, Android 11). Veja [Correções deste fork](#correções-deste-fork).
+> **🇧🇷 Este é um fork** de [luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT](https://github.com/luisxl15/GOD-OF-WAR-HD-COLLECTION-ANDROID-PORT) com correções para celulares com **Adreno 6xx** (vídeos verdes no driver da Qualcomm, Turnip que não abria no Android 11, tela cheia), testadas num **Moto Edge 2020** (Adreno 620, Android 11). Veja [Correções deste fork](#correções-deste-fork).
 
 ## Correções deste fork
 
-Baseado na versão oficial **v0.1.4**. O APK sai pronto na release [**v0.1.4-video-fix**](../../releases/tag/v0.1.4-video-fix), montado pelo GitHub Actions ([`apk-video-fix.yml`](.github/workflows/apk-video-fix.yml)): ele compila o `libvitart.so` deste fork, coloca no APK oficial (que traz os módulos do jogo, que não estão no repositório), aplica o ajuste da tela cheia na parte Java e assina de novo.
+Baseado na versão oficial **v0.1.4**. O APK sai pronto na release [**v0.1.4-video-fix**](../../releases/tag/v0.1.4-video-fix), montado pelo GitHub Actions ([`apk-video-fix.yml`](.github/workflows/apk-video-fix.yml)): ele compila o `libvitart.so`, o `libvkshim.so` e os ganchos da libadrenotools deste fork, coloca no APK oficial (que traz os módulos do jogo, que não estão no repositório), aplica o ajuste da tela cheia na parte Java e assina de novo.
 
 | Problema | Causa | Correção |
 |---|---|---|
@@ -29,13 +29,16 @@ Baseado na versão oficial **v0.1.4**. O APK sai pronto na release [**v0.1.4-vid
 | Vídeo com mipmaps e *lod bias* absurdos | Nas texturas lineares com passo (tipo 6, o vídeo), os bits da palavra 0 guardam o passo da linha, e eram lidos como filtro, mipmaps e bias. | Tipo 6 sem mipmaps, um nível só (`hle_gxm.cpp`). |
 | **Quadrados** cobrindo a cena (navio) depois da correção acima | O jogo deixa texturas antigas presas em unidades que o shader não lê (às vezes o próprio alvo do desenho); um efeito de névoa lido no binding 1 saía embaralhado nesse driver. | Só entram os bindings que o SPIR-V declara; no driver da Qualcomm, texturas além da primeira só no vídeo, como era antes (`VITART_SO_BINDING0=0` desliga). |
 | **Faixa preta do lado da câmera** (notch) | Do Android 11 ao 14 faltava `Window.setDecorFitsSystemWindows(false)`: a janela cabia dentro do recorte da câmera mesmo com `SHORT_EDGES`. | Chamada em `GameActivity.telaCheia()` e fundo da janela preto. |
+| **Turnip não abria** (caía no driver da Qualcomm) | A libadrenotools falhava com `Could not load linkernsbypass`: o vkshim abre o driver no construtor dele e o do linkernsbypass, na mesma `.so`, podia ainda não ter rodado; e a procura do `__loader_dlopen` dentro do `dlopen` não funciona em todo Android 11. Sem ela, o plano B (abrir o driver direto) esbarrava na `libhardware.so`, fora do namespace do app. | O linkernsbypass resolve na hora em que é pedido e, se a procura falhar, lê as funções `__loader_*` da tabela de símbolos do `linker64` (`third_party/adrenotools/lib/linkernsbypass`). O APK do fork leva o `libvkshim.so` e os ganchos compilados aqui. |
 | Vídeo verde até o fim quando faltava memória de vídeo | Uma imagem criada sem memória ficava pela metade e era reaproveitada pelo vídeo. | A imagem pela metade é desfeita e as texturas paradas saem da memória logo (`make_image`). |
 
 **Instalar:** desinstale o app oficial antes (o APK do fork é assinado com outra chave; a pasta `God of War Collection` com o jogo continua no armazenamento) e não aceite a atualização automática do app, que volta para a versão oficial.
 
 **Moto Edge / telas curvas:** se aparecer uma faixa com o papel de parede na borda comprida, ligue a **Tela de bordas** (*Edge display*) para o app em *Configurações > Tela > Avançado*.
 
-**Ainda em aberto:** um verde rápido, de tela inteira, na passagem de um vídeo para outro (o log grava linhas `passagem:` para investigar), e o Turnip não carrega nesse aparelho (`libhardware.so` fora do namespace do app), por isso o driver da Qualcomm.
+**Driver:** com estas correções o **Turnip** abre no Moto Edge 2020 (o painel de drivers mostra "Turnip Adreno (TM) 620") e é o recomendado: o jogo segue o caminho normal, com a névoa do navio. No driver da Qualcomm tudo funciona também, só sem esse efeito. Se o Turnip não abrir, o `vitart.log` traz as mensagens da libadrenotools (linhas `logcat:`).
+
+**Ainda em aberto:** um verde rápido, de tela inteira, na passagem de um vídeo para outro (o log grava linhas `passagem:` para investigar).
 
 ---
 
