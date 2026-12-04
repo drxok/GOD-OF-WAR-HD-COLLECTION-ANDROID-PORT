@@ -189,6 +189,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // câmera), mesmo com o modo SHORT_EDGES: no Moto Edge 2020 (Android 12) a tela ficava 2245x1020 em vez de
             // 2340x1080, com uma faixa preta do lado da câmera. No Android 15 isso já é o padrão.
             getWindow().setDecorFitsSystemWindows(false);
+            // fundo preto: a janela é translúcida (Tema.Jogo), e na abertura, enquanto a imagem do jogo ainda tem o
+            // tamanho antigo, as bordas mostravam o papel de parede. A SurfaceView continua aparecendo (ela abre o buraco).
+            getWindow().getDecorView().setBackgroundColor(0xFF000000);
             WindowInsetsController c = getWindow().getInsetsController();
             if (c != null) {
                 c.hide(WindowInsets.Type.systemBars());

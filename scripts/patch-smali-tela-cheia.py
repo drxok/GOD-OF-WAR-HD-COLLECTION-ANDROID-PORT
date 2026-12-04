@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Aplica no smali do APK oficial a mudança do GameActivity.telaCheia() deste fork (Window.setDecorFitsSystemWindows(false)
-no Android 11+), para a tela do jogo ocupar também a faixa da câmera frontal. Uso: patch-smali-tela-cheia.py <pasta do apktool d>"""
+e fundo preto no Android 11+), para a tela do jogo ocupar também a faixa da câmera frontal. Uso: patch-smali-tela-cheia.py <pasta do apktool d>"""
 import pathlib, re, sys
 
 raiz = pathlib.Path(sys.argv[1])
@@ -30,6 +30,10 @@ codigo = """
     move-result-object v0
     const/4 v1, 0x0
     invoke-virtual {v0, v1}, Landroid/view/Window;->setDecorFitsSystemWindows(Z)V
+    invoke-virtual {v0}, Landroid/view/Window;->getDecorView()Landroid/view/View;
+    move-result-object v0
+    const/high16 v1, -0x1000000
+    invoke-virtual {v0, v1}, Landroid/view/View;->setBackgroundColor(I)V
     :fork_tela_cheia_fim
 """
 s = s[: m.start(2)] + cab + codigo + s[m.end(2):]
