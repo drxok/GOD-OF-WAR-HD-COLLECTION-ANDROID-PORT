@@ -2797,12 +2797,16 @@ bool draw(const Draw &d) {
             dai.descriptorSetCount = 1;
             dai.pSetLayouts = &g_dsl[3];
             VKC(vkAllocateDescriptorSets(g_dev, &dai, &pbr_set));
-            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            w.dstSet = pbr_set;
-            w.descriptorCount = 2;
-            w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            w.pImageInfo = mi;
-            vkUpdateDescriptorSets(g_dev, 1, &w, 0, nullptr);
+            VkWriteDescriptorSet w[2]; // uma escrita por binding (ver o set 1, abaixo)
+            for (uint32_t b = 0; b < 2; b++) {
+                w[b] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                w[b].dstSet = pbr_set;
+                w[b].dstBinding = b;
+                w[b].descriptorCount = 1;
+                w[b].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                w[b].pImageInfo = &mi[b];
+            }
+            vkUpdateDescriptorSets(g_dev, 2, w, 0, nullptr);
             g_tex_sets[key] = pbr_set;
         }
     }
@@ -2843,12 +2847,19 @@ bool draw(const Draw &d) {
             dai.descriptorSetCount = 1;
             dai.pSetLayouts = &g_dsl[1];
             VKC(vkAllocateDescriptorSets(g_dev, &dai, &sets[1]));
-            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            w.dstSet = sets[1];
-            w.descriptorCount = kTexBindings;
-            w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            w.pImageInfo = img_info;
-            vkUpdateDescriptorSets(g_dev, 1, &w, 0, nullptr);
+            // uma escrita por binding: com uma só (descriptorCount = 16, passando de um binding para o seguinte, o que o
+            // Vulkan permite) o driver da Qualcomm (Adreno 6xx) só preenchia o binding 0. Os outros ficavam lendo zero: o
+            // vídeo Bink (cor nos bindings 1 e 2) saía verde, só com o brilho do binding 0.
+            VkWriteDescriptorSet w[kTexBindings];
+            for (uint32_t b = 0; b < kTexBindings; b++) {
+                w[b] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                w[b].dstSet = sets[1];
+                w[b].dstBinding = b;
+                w[b].descriptorCount = 1;
+                w[b].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                w[b].pImageInfo = &img_info[b];
+            }
+            vkUpdateDescriptorSets(g_dev, kTexBindings, w, 0, nullptr);
             g_tex_sets[key] = sets[1];
         }
     }
